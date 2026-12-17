@@ -1,0 +1,41 @@
+{
+  "name": "彼女×彼女×彼女 — UMD Video PWA",
+  "short_name": "Kanojo×3",
+  "description": "PWA port of the Kanojo x Kanojo x Kanojo UMD Video disc menu and player, with wasm-decoded ATRAC3+ audio.",
+  "lang": "ja",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "landscape",
+  "background_color": "#f78fb8",
+  "theme_color": "#f78fb8",
+  "categories": ["entertainment", "video"],
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

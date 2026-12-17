@@ -1,0 +1,17 @@
+# Generated from the user's own ISO — never commit disc content
+/docs/catalog.json
+/docs/media/
+/docs/assets/rco/
+/docs/assets/disc/
+/docs/wasm/
+
+# Build outputs / caches
+/build/knj_atrac.wasm
+/build/.cache/
+/build/*.wasm
+build/knj_atrac.wasm
+
+# Editor / OS / deps
+node_modules/
+.DS_Store
+*.swp

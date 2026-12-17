@@ -1,0 +1,15 @@
+{
+  "name": "kanojokanojokanojo-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PWA port of the Kanojo x Kanojo x Kanojo UMD Video disc menu and player (UMDPlay-derived core + wasm ATRAC3+ decoder)",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build:core": "bash build/build-core.sh build/knj_atrac.wasm",
+    "extract": "node build/extract.mjs",
+    "extract:all": "node build/extract.mjs --clips all",
+    "serve": "node build/serve.mjs --port 8080 --dir docs",
+    "build": "npm run build:core && npm run extract:all"
+  }
+}

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f78fb8">
+  <meta name="description" content="彼女×彼女×彼女 三姉妹とのドキドキ共同生活 — UMD Video disc menu and player ported to a PWA">
+  <title>彼女×彼女×彼女 — UMD Video PWA</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-screen="boot">
+  <div id="app">
+    <!-- ── TITLE (JA100000 page_Title) ─────────────────────────────── -->
+    <section id="title" class="screen title-screen">
+      <div class="title-bg-wrap">
+        <img id="title-bg" class="title-bg" alt="">
+        <video id="title-video" class="title-video" muted loop playsinline preload="auto"></video>
+      </div>
+      <div class="title-vignette"></div>
+      <div class="title-brand">
+        <div class="title-kicker">UMD VIDEO · DISC 1</div>
+        <h1 id="title-heading" class="sr-only">彼女×彼女×彼女</h1>
+      </div>
+      <nav class="title-menu" aria-label="Main menu">
+        <button id="btn-start" class="tex-btn title-btn" aria-label="START"></button>
+        <button id="btn-load" class="tex-btn title-btn" aria-label="LOAD"></button>
+        <button id="btn-extra" class="tex-btn title-btn" aria-label="EXTRA"></button>
+      </nav>
+      <div class="title-links">
+        <button class="link-btn" id="link-scenes">シーン一覧 <span>Scenes</span></button>
+        <button class="link-btn" id="link-disc">Disc / Password</button>
+        <button class="link-btn" id="link-weblink">Web Link</button>
+        <button class="link-btn" id="link-about">About</button>
+      </div>
+      <div class="title-footer" id="title-footer"></div>
+    </section>
+
+    <!-- ── SCENE BROWSER ────────────────────────────────────────────── -->
+    <section id="scenes" class="screen panel-screen">
+      <header class="panel-head">
+        <button id="scenes-back" class="ghost-btn">‹ Title</button>
+        <div class="panel-title">
+          <h1 id="scenes-title">SCENE SELECT</h1>
+          <p id="scenes-sub"></p>
+        </div>
+        <div class="scene-filters" id="scene-filters">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="feature">Feature</button>
+          <button class="chip" data-filter="short">Short</button>
+          <button class="chip" data-filter="bookmarks">★ Bookmarks</button>
+        </div>
+      </header>
+      <div id="scene-grid" class="scene-grid" tabindex="-1"></div>
+    </section>
+
+    <!-- ── LOAD / PASSWORD REEL (JA100002 page_Load_Main) ───────────── -->
+    <section id="load" class="screen load-screen">
+      <div class="design-wrap" id="load-stage">
+        <img class="load-bg-a" id="load-bg-a" alt="">
+        <img class="load-bg-b" id="load-bg-b" alt="">
+        <img class="load-msg-a" id="load-msg-a" alt="">
+        <img class="load-msg-b" id="load-msg-b" alt="">
+        <div id="load-reels" class="load-reels"></div>
+        <button id="load-up" class="tex-btn load-up" aria-label="Up"></button>
+        <button id="load-down" class="tex-btn load-down" aria-label="Down"></button>
+        <button id="load-ok" class="tex-btn load-ok" aria-label="OK"></button>
+        <button id="load-back" class="tex-btn load-back" aria-label="Back"></button>
+        <div class="load-hint" id="load-hint"></div>
+        <div class="load-bookmarks" id="load-bookmarks"></div>
+      </div>
+    </section>
+
+    <!-- ── PLAYER ───────────────────────────────────────────────────── -->
+    <section id="player" class="screen player-screen">
+      <div class="video-wrap" id="video-wrap">
+        <video id="video" playsinline preload="auto"></video>
+      </div>
+      <div class="player-loading" id="player-loading">
+        <div class="spinner"></div>
+        <div id="player-loading-text">Loading scene & ATRAC3+ audio…</div>
+      </div>
+      <div class="osd" id="osd">
+        <div class="osd-top">
+          <button id="pl-back" class="osd-btn">‹ Menu</button>
+          <div class="osd-title">
+            <span id="pl-clipno" class="clipno">SCENE 00000</span>
+            <span id="pl-clipname" class="clipname"></span>
+          </div>
+          <div class="osd-top-right">
+            <button id="pl-bookmark" class="osd-btn" title="Bookmark (B)">★ <span class="hide-sm">Bookmark</span></button>
+            <button id="pl-panel-toggle" class="osd-btn" title="Chapters (C)">☰ <span class="hide-sm">Chapters</span></button>
+            <button id="pl-fullscreen" class="osd-btn" title="Fullscreen (F)">⛶</button>
+          </div>
+        </div>
+        <div class="player-center" id="player-center">
+          <button id="pl-bigplay" class="big-play" aria-label="Play">▶</button>
+        </div>
+        <div class="osd-bottom">
+          <div class="seek-wrap" id="seek-wrap">
+            <div class="seek-track">
+              <div class="seek-buffer" id="seek-buffer"></div>
+              <div class="seek-played" id="seek-played"></div>
+              <div class="seek-markers" id="seek-markers"></div>
+            </div>
+            <input id="seek" type="range" min="0" max="10000" value="0" step="1" aria-label="Seek">
+          </div>
+          <div class="osd-controls">
+            <button id="pl-prev" class="osd-btn" title="Previous scene">⏮</button>
+            <button id="pl-play" class="osd-btn" title="Play/Pause (Space)">▶</button>
+            <button id="pl-next" class="osd-btn" title="Next scene">⏭</button>
+            <span class="time" id="pl-time">0:00 / 0:00</span>
+            <span class="spacer"></span>
+            <span class="audio-badge" id="pl-audio-badge">ATRAC3+ wasm</span>
+            <button id="pl-mute" class="osd-btn" title="Mute (M)">🔊</button>
+            <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
+          </div>
+        </div>
+      </div>
+      <aside class="side-panel" id="side-panel">
+        <div class="side-tabs">
+          <button class="side-tab active" data-tab="chapters">Chapters</button>
+          <button class="side-tab" data-tab="scenes">Scenes</button>
+          <button class="side-tab" data-tab="info">Info</button>
+          <button class="side-close" id="side-close" aria-label="Close panel">✕</button>
+        </div>
+        <div class="side-body" id="side-body"></div>
+      </aside>
+      <div class="end-overlay" id="end-overlay">
+        <div class="end-card">
+          <div class="end-kicker">END OF SCENE</div>
+          <h2 id="end-title">Scene 00003</h2>
+          <div class="end-actions">
+            <button id="end-next" class="pink-btn">▶ Next Scene <span id="end-next-label"></span></button>
+            <button id="end-replay" class="ghost-btn dark">↺ Replay</button>
+            <button id="end-scenes" class="ghost-btn dark">▦ Scene Select</button>
+            <button id="end-title-btn" class="ghost-btn dark">⌂ Title</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── RESUME MODAL (JA100000 page_Resume) ──────────────────────── -->
+    <div id="resume-modal" class="modal" role="dialog" aria-modal="true" aria-label="Resume">
+      <div class="modal-backdrop" data-cancel="resume"></div>
+      <div class="resume-card">
+        <img id="resume-bg" class="resume-bg" alt="">
+        <img id="resume-msg" class="resume-msg" alt="前回停止したシーンから再開しますか？">
+        <div class="resume-info" id="resume-info"></div>
+        <div class="resume-buttons">
+          <button id="resume-yes" class="tex-btn resume-btn" aria-label="Yes"></button>
+          <button id="resume-no" class="tex-btn resume-btn" aria-label="No"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── DISC / PASSWORD MODAL (JA100001 page_PassWord/page_DiscChange) -->
+    <div id="disc-modal" class="modal" role="dialog" aria-modal="true" aria-label="Disc">
+      <div class="modal-backdrop" data-cancel="disc"></div>
+      <div class="disc-card">
+        <img id="disc-bg" class="disc-bg" alt="">
+        <img id="disc-msg" class="disc-msg" alt="">
+        <img id="disc-qr" class="disc-qr" alt="">
+        <div class="disc-digits" id="disc-digits"></div>
+        <div class="disc-actions">
+          <button id="disc-ok" class="pink-btn">OK</button>
+          <button id="disc-close" class="ghost-btn dark">Close</button>
+        </div>
+        <div class="disc-tip" id="disc-tip">Enter any 4-digit demo password, or just press OK.</div>
+      </div>
+    </div>
+
+    <!-- ── WEBLINK MODAL (JA100001 page_Weblink) ────────────────────── -->
+    <div id="weblink-modal" class="modal" role="dialog" aria-modal="true" aria-label="Weblink">
+      <div class="modal-backdrop" data-cancel="weblink"></div>
+      <div class="web-card">
+        <img id="web-bg" class="web-bg" alt="">
+        <img id="web-msg" class="web-msg" alt="Webに接続しますか？">
+        <div class="web-url" id="web-url">http://www.mediaclip.jp/UMD-PG/PLCE-0002</div>
+        <div class="web-buttons">
+          <button id="web-yes" class="tex-btn web-btn" aria-label="Yes"></button>
+          <button id="web-no" class="tex-btn web-btn" aria-label="No"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── ABOUT MODAL ──────────────────────────────────────────────── -->
+    <div id="about-modal" class="modal" role="dialog" aria-modal="true" aria-label="About">
+      <div class="modal-backdrop" data-cancel="about"></div>
+      <div class="about-card">
+        <div class="about-head">
+          <h2>About this port</h2>
+          <button id="about-close" class="ghost-btn dark">✕</button>
+        </div>
+        <div class="about-body" id="about-body"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
