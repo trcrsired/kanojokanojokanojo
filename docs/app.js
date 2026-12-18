@@ -6,6 +6,7 @@
 // audio is decoded at runtime by the C++ core compiled to WebAssembly.
 
 import { AtracAudioEngine, loadAtracWasm } from './atrac.js';
+import { DiscStore, formatBytes } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_PROGRESS = 'knj.progress.v1';
@@ -14,6 +15,7 @@ const STORE_SETTINGS = 'knj.settings.v1';
 
 const state = {
   catalog: null,
+  store: null,
   screen: 'boot',
   track: null,
   video: null,
@@ -66,8 +68,9 @@ function toast(msg, ms = 2600) {
 }
 
 function rcoUrl(rco, name) {
-  const img = state.catalog?.rco?.[rco]?.images?.[name];
-  return img ? './' + img.file : null;
+  const file = state.catalog?.rco?.[rco]?.images?.[name]?.file;
+  if (!file) return null;
+  return state.store ? state.store.cachedUrl(file) : './' + file;
 }
 
 function applyTexButton(btn, rco, names, fallback) {
@@ -256,7 +259,7 @@ function renderTitle() {
   applyTexButton($('btn-start'), 'JA100000', ['TEX_TITLE_START1', 'TEX_TITLE_START2', 'TEX_TITLE_START3'], 'START');
   applyTexButton($('btn-load'), 'JA100000', ['TEX_TITLE_LOAD1', 'TEX_TITLE_LOAD2', 'TEX_TITLE_LOAD3'], 'LOAD');
   applyTexButton($('btn-extra'), 'JA100000', ['TEX_TITLE_EXTRA1', 'TEX_TITLE_EXTRA2', 'TEX_TITLE_EXTRA3'], 'EXTRA');
-  $('title-footer').textContent = `${c.disc.title} · ${avail} playable clips extracted`;
+  $('title-footer').textContent = `${c.disc.title} · ${avail} playable clips · ${state.store ? state.store.modeLabel() : ''}`;
   $('title-heading').textContent = c.disc.title;
 
   // Resume modal art from JA100000 page_Resume.
@@ -575,6 +578,11 @@ function renderAbout() {
 node build/extract.mjs --clips all</code></pre>
     <p>Then serve <code>docs/</code> over HTTP(S) (for example <code>node build/serve.mjs --port 8080 --dir docs</code>)
        or deploy it to any static host / GitHub Pages.</p>
+    <h3>Disc data source</h3>
+    <p>Current source: <b>${esc(state.store ? state.store.modeLabel() : 'app files')}</b>.
+       The ISO and extracted resources are never shipped with the app; you can copy them into OPFS
+       or read them from a folder on disk.</p>
+    <p><button type="button" class="ghost-btn dark" data-source-change="1">Change disc data source…</button></p>
     <h3>Credits &amp; licenses</h3>
     <p>RCO/playlist/ATRAC3+ reverse engineering and decoder derived from
        <a href="https://github.com/umdplay/umdplay" target="_blank" rel="noopener">UMDPlay</a>
@@ -597,7 +605,10 @@ function getAudioContext() {
 
 function ensureWasm() {
   if (!state.wasmPromise) {
-    state.wasmPromise = loadAtracWasm('./' + state.catalog.wasm).catch((err) => {
+    state.wasmPromise = (async () => {
+      const url = await state.store.fileUrl(state.catalog.wasm);
+      return loadAtracWasm(url);
+    })().catch((err) => {
       state.wasmPromise = null;
       throw err;
     });
@@ -773,15 +784,30 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
 
   const video = state.video;
   video.muted = true;
-  video.src = './' + track.video;
+  let videoUrl;
+  try {
+    videoUrl = await state.store.fileUrl(track.video);
+  } catch (err) {
+    console.error('[video] could not read clip', err);
+    if (token !== state.playToken) return;
+    setLoading(false);
+    toast('Cannot read the clip file. Reconnect the disc folder from About → Change disc data source.', 4200);
+    if (state.store.mode === 'handle') openSetupFromApp();
+    return;
+  }
+  if (token !== state.playToken) return;
+  video.src = videoUrl;
   video.load();
 
   const audioPromise = (async () => {
     try {
       const ctx = getAudioContext();
-      const wasm = await ensureWasm();
+      const [wasm, audioUrl] = await Promise.all([
+        ensureWasm(),
+        state.store.fileUrl(track.audio),
+      ]);
       if (token !== state.playToken) return null;
-      const engine = await AtracAudioEngine.fromWasm(wasm, './' + track.audio, {
+      const engine = await AtracAudioEngine.fromWasm(wasm, audioUrl, {
         audioContext: ctx,
         sampleRate: state.catalog.audio.sampleRate,
         samplesPerFrame: state.catalog.audio.samplesPerFrame,
@@ -1316,6 +1342,9 @@ function setupEvents() {
 
   // About
   $('about-close').addEventListener('click', () => closeModal('about-modal'));
+  $('about-body').addEventListener('click', (e) => {
+    if (e.target.closest('[data-source-change]')) openSetupFromApp();
+  });
 
   // Modal backdrops
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -1365,39 +1394,196 @@ function setupEvents() {
   window.addEventListener('pointerdown', retryTitleVideo, { passive: true });
 }
 
-// ── Boot ────────────────────────────────────────────────────────────────────
-function showBootError(err) {
-  const app = $('app');
-  const div = document.createElement('div');
-  div.className = 'boot-message';
-  div.innerHTML = `
-    <h1>Disc catalog not built yet</h1>
-    <p>The PWA needs <code>docs/catalog.json</code> and the extracted disc assets, which are
-       generated from your own copy of the UMD Video ISO and are not committed to git.
-       Download the disc image yourself (too large to bundle):</p>
-    <p><a href="https://archive.org/download/kanojo-x-kanojo-x-kanojo-sanshimai-to-no-doki-doki-kyoudou-seikatsu-umd-pg"
-          target="_blank" rel="noopener">archive.org — Kanojo x Kanojo x Kanojo UMD-PG disc image</a></p>
-    <pre><code>bash build/build-core.sh
-node build/extract.mjs --iso "/path/to/Kanojo x Kanojo x Kanojo ... Disc 1.ISO" --clips all</code></pre>
-    <p style="opacity:.65;font-size:12px">Error: ${esc(err?.message || String(err))}</p>`;
-  app.appendChild(div);
+// ── Boot / first-run disc loader ───────────────────────────────────────────
+let setupBound = false;
+let setupBusy = false;
+let lastSetupInfo = {};
+
+function registerSw() {
+  if (!('serviceWorker' in navigator)) return;
+  const doRegister = () => navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('[sw]', err));
+  if (document.readyState === 'complete') doRegister();
+  else window.addEventListener('load', doRegister, { once: true });
 }
 
-async function boot() {
-  loadSettings();
-  state.bookmarks = loadBookmarks();
-  state.video = $('video');
-  try {
-    const res = await fetch('./catalog.json', { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status + ' loading catalog.json');
-    state.catalog = await res.json();
-    if (!state.catalog?.tracks?.length) throw new Error('catalog.json has no tracks');
-  } catch (err) {
-    console.error(err);
-    showBootError(err);
+function setSetupStatus(msg, isError = false) {
+  const el = $('setup-status');
+  el.textContent = msg || '';
+  el.classList.toggle('error', !!isError);
+}
+
+function setSetupProgress(info) {
+  const wrap = $('setup-progress-wrap');
+  if (!info) {
+    wrap.hidden = true;
     return;
   }
+  wrap.hidden = false;
+  const bar = $('setup-progress-bar');
+  const label = $('setup-progress-label');
+  if (info.phase === 'scan') {
+    bar.style.width = '2%';
+    label.textContent = info.current || 'Scanning folder…';
+    return;
+  }
+  if (info.phase === 'done') {
+    bar.style.width = '100%';
+    label.textContent = `Copied ${formatBytes(info.total)} — ready`;
+    return;
+  }
+  const pct = info.total > 0 ? Math.min(100, info.copied / info.total * 100) : 0;
+  bar.style.width = pct.toFixed(1) + '%';
+  label.textContent = `Copying ${info.filesDone}/${info.filesTotal} files · ${formatBytes(info.copied)} / ${formatBytes(info.total)} · ${info.current || ''}`;
+}
 
+function setSetupBusy(busy) {
+  setupBusy = busy;
+  for (const id of ['setup-copy', 'setup-handle', 'setup-reconnect-btn', 'setup-bundled', 'setup-reset']) {
+    const el = $(id);
+    if (el) el.disabled = busy;
+  }
+}
+
+function showSetup(info = {}) {
+  lastSetupInfo = info || {};
+  closeAllModals();
+  state.screen = 'setup';
+  document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+  $('setup').classList.add('active');
+  document.body.dataset.screen = 'setup';
+  setSetupBusy(false);
+  setSetupProgress(null);
+  setSetupStatus(info.error || '', !!info.error);
+
+  const bundledBtn = $('setup-bundled');
+  bundledBtn.hidden = !info.bundled;
+
+  const rec = $('setup-reconnect');
+  if (info.handle && info.needsPermission) {
+    rec.hidden = false;
+    $('setup-reconnect-name').textContent = info.handle.name ? `“${info.handle.name}” — browser needs permission again.` : 'Permission is required again.';
+  } else {
+    rec.hidden = true;
+  }
+
+  const hasPicker = typeof window.showDirectoryPicker === 'function';
+  $('setup-handle').disabled = !hasPicker;
+  $('setup-copy').disabled = !hasPicker;
+  if (!hasPicker) {
+    setSetupStatus('This browser does not support the File System Access API (showDirectoryPicker). Use a Chromium-based browser to load the extracted disc folder.', true);
+  }
+}
+
+async function openSetupFromApp() {
+  if (state.screen === 'player') cleanupPlayer();
+  closeAllModals();
+  let bundled = false;
+  let handle = null;
+  try {
+    if (state.store) {
+      bundled = await state.store.peekBundled();
+      handle = await state.store.getSavedHandle();
+    }
+  } catch (_) {}
+  showSetup({ bundled, handle, needsPermission: false });
+}
+
+function setupSetupUI() {
+  if (setupBound) return;
+  setupBound = true;
+
+  $('setup-copy').addEventListener('click', async () => {
+    if (setupBusy) return;
+    if (typeof window.showDirectoryPicker !== 'function') {
+      setSetupStatus('showDirectoryPicker is not available in this browser.', true);
+      return;
+    }
+    let dir;
+    try {
+      dir = await window.showDirectoryPicker({ id: 'knj-disc', mode: 'read' });
+    } catch (err) {
+      if (err?.name !== 'AbortError') setSetupStatus(err?.message || String(err), true);
+      return;
+    }
+    setSetupBusy(true);
+    setSetupStatus('');
+    try {
+      await state.store.importToOpfs(dir, (info) => setSetupProgress(info));
+      setSetupProgress({ phase: 'done', total: 0 });
+      setSetupStatus('Copied into browser storage. Loading the title screen…');
+      location.reload();
+    } catch (err) {
+      console.error(err);
+      setSetupProgress(null);
+      setSetupStatus(err?.message || String(err), true);
+      setSetupBusy(false);
+    }
+  });
+
+  $('setup-handle').addEventListener('click', async () => {
+    if (setupBusy) return;
+    if (typeof window.showDirectoryPicker !== 'function') {
+      setSetupStatus('showDirectoryPicker is not available in this browser.', true);
+      return;
+    }
+    let dir;
+    try {
+      dir = await window.showDirectoryPicker({ id: 'knj-disc', mode: 'read' });
+    } catch (err) {
+      if (err?.name !== 'AbortError') setSetupStatus(err?.message || String(err), true);
+      return;
+    }
+    setSetupBusy(true);
+    setSetupStatus('Checking folder…');
+    try {
+      await state.store.useHandleDirectory(dir);
+      setSetupStatus('Folder connected. Loading the title screen…');
+      location.reload();
+    } catch (err) {
+      console.error(err);
+      setSetupStatus(err?.message || String(err), true);
+      setSetupBusy(false);
+    }
+  });
+
+  $('setup-reconnect-btn').addEventListener('click', async () => {
+    if (setupBusy) return;
+    setSetupBusy(true);
+    setSetupStatus('Requesting permission…');
+    try {
+      await state.store.reconnectHandle();
+      location.reload();
+    } catch (err) {
+      setSetupStatus(err?.message || String(err), true);
+      setSetupBusy(false);
+    }
+  });
+
+  $('setup-bundled').addEventListener('click', () => {
+    if (setupBusy) return;
+    try {
+      state.store.useBundled();
+      location.reload();
+    } catch (err) {
+      setSetupStatus(err?.message || String(err), true);
+    }
+  });
+
+  $('setup-reset').addEventListener('click', async () => {
+    if (setupBusy) return;
+    if (!confirm('Remove the saved folder handle and any OPFS copy of the disc data from this browser?')) return;
+    setSetupBusy(true);
+    try {
+      await state.store.clearAll();
+      localStorage.removeItem(STORE_PROGRESS);
+    } catch (_) {}
+    location.reload();
+  });
+}
+
+async function activateDisc(catalog) {
+  state.catalog = catalog;
+  await state.store.preloadCatalog(catalog);
   renderTitle();
   setupLoadArt();
   setupDiscArt();
@@ -1409,11 +1595,36 @@ async function boot() {
   updateVolumeUI();
   updateLoadMsg();
   showScreen('title');
+}
 
-  if ('serviceWorker' in navigator) {
-    const registerSw = () => navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('[sw]', err));
-    if (document.readyState === 'complete') registerSw();
-    else window.addEventListener('load', registerSw, { once: true });
+async function boot() {
+  loadSettings();
+  state.bookmarks = loadBookmarks();
+  state.video = $('video');
+  state.store = new DiscStore();
+  setupSetupUI();
+  registerSw();
+
+  // Show the setup screen with a short loading state while restoring a source.
+  let result;
+  try {
+    result = await state.store.boot();
+  } catch (err) {
+    console.error(err);
+    result = { needsSetup: true, bundled: await state.store.peekBundled(), error: err?.message || String(err) };
+  }
+  if (!result || result.needsSetup) {
+    showSetup(result || {});
+    return;
+  }
+  try {
+    await activateDisc(result.catalog);
+  } catch (err) {
+    console.error(err);
+    showSetup({
+      bundled: await state.store.peekBundled(),
+      error: 'Failed to load disc data: ' + (err?.message || String(err)),
+    });
   }
 }
 

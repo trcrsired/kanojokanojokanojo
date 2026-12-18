@@ -68,6 +68,34 @@ node build/serve.mjs --port 8080 --dir docs
 > requests). Python's `http.server` does not implement `Range`, so Chromium
 > treats the clips as non-seekable. `npm run serve` wraps the bundled server.
 
+### First run: load the disc data
+
+The PWA does **not** bundle the ISO or the extracted resources. On the first
+visit it shows a loader with two options:
+
+1. **Copy into browser storage (OPFS)** — select the generated `docs/` folder
+   (or the repo root containing it). The app copies `catalog.json`, `assets/`,
+   `media/` and `wasm/` into origin-private storage. This is a self-contained
+   copy and works offline; it uses roughly the size of the extracted files
+   (about 1.5 GB). The browser will ask for persistent-storage permission.
+2. **Use a folder on disk** — select the same folder through the File System
+   Access API. Nothing is copied; the app reads clips, audio and textures from
+   disk when needed. The folder must stay in place, and Chromium may ask you to
+   re-grant read permission after restarts (the loader offers a *Reconnect*
+   button).
+
+The choice is remembered. Use **About → Change disc data source** to switch
+later, or **Clear stored disc data and start over** on the loader. If you serve
+a `docs/` folder that already contains the generated files (for example during
+development), the loader also offers a small *Use files already served with
+this app* shortcut.
+
+Only the extracted folder is read in the browser: the ISO itself is unpacked by
+`build/extract.mjs` on the desktop (7z + ffmpeg), not in JavaScript. The folder
+selection and OPFS/handle support require a Chromium-based browser with the
+File System Access API; OPFS also works in other modern browsers when the data
+is preloaded, but the picker is unavailable there.
+
 `build/extract.mjs` also accepts:
 
 | option | meaning |
@@ -157,6 +185,7 @@ build/
   extract.mjs              ISO → docs/ extraction pipeline + catalog
 docs/
   index.html, style.css, app.js, atrac.js   PWA (no bundler, ES modules)
+  store.js                                  first-run OPFS / folder-handle loader
   manifest.json, sw.js                      installable + offline shell
   icons/                                    generated project icons (not disc art)
 build/serve.mjs            Range-capable static server for local dev

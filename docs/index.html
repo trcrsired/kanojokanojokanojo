@@ -13,6 +13,62 @@
 </head>
 <body data-screen="boot">
   <div id="app">
+    <!-- ── FIRST-RUN DATA LOADER ───────────────────────────────────── -->
+    <section id="setup" class="screen setup-screen">
+      <div class="setup-card">
+        <div class="setup-head">
+          <div class="title-kicker">UMD VIDEO · DISC 1</div>
+          <h1>Load your disc data</h1>
+          <p>This PWA does not ship the ISO or the extracted game resources. Download the
+             disc image yourself, run the extractor, then load the generated folder here.</p>
+          <p class="setup-link">
+            <a href="https://archive.org/download/kanojo-x-kanojo-x-kanojo-sanshimai-to-no-doki-doki-kyoudou-seikatsu-umd-pg"
+               target="_blank" rel="noopener">Download the disc image from archive.org ↗</a>
+          </p>
+        </div>
+        <div class="setup-options">
+          <button id="setup-copy" class="setup-option" type="button">
+            <span class="setup-icon">⤓</span>
+            <span class="setup-option-title">Copy into browser storage</span>
+            <span class="setup-option-desc">Pick the extracted folder. Copies the catalog, textures,
+              video and audio into OPFS so the whole disc works offline inside this browser.
+              Uses roughly the size of the extracted files (about 1.5 GB).</span>
+            <span class="setup-option-action">Choose folder &amp; copy →</span>
+          </button>
+          <button id="setup-handle" class="setup-option" type="button">
+            <span class="setup-icon">📂</span>
+            <span class="setup-option-title">Use a folder on disk</span>
+            <span class="setup-option-desc">Read the extracted files in place through the File System
+              Access API. Nothing is copied into the browser; keep the folder available and grant
+              read permission when the browser asks.</span>
+            <span class="setup-option-action">Choose folder &amp; use in place →</span>
+          </button>
+        </div>
+        <div id="setup-reconnect" class="setup-reconnect" hidden>
+          <div>
+            <b>Previously loaded folder</b>
+            <span id="setup-reconnect-name"></span>
+          </div>
+          <button id="setup-reconnect-btn" class="ghost-btn" type="button">Reconnect</button>
+        </div>
+        <div id="setup-progress-wrap" class="setup-progress-wrap" hidden>
+          <div class="setup-progress-label" id="setup-progress-label">Preparing…</div>
+          <div class="setup-progress"><i id="setup-progress-bar"></i></div>
+        </div>
+        <div id="setup-status" class="setup-status" role="status" aria-live="polite"></div>
+        <div class="setup-help">
+          <b>Need the extracted files?</b>
+          <code>bash build/build-core.sh</code>
+          <code>node build/extract.mjs --clips all</code>
+          Then select the generated <code>docs/</code> folder (or the repo root containing it).
+        </div>
+        <div class="setup-footer">
+          <button id="setup-bundled" class="link-btn" type="button" hidden>Use files already served with this app (development)</button>
+          <button id="setup-reset" class="setup-reset" type="button">Clear stored disc data and start over</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ── TITLE (JA100000 page_Title) ─────────────────────────────── -->
     <section id="title" class="screen title-screen">
       <div class="title-bg-wrap">
