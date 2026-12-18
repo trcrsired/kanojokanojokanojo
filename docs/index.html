@@ -43,6 +43,19 @@
               read permission when the browser asks.</span>
             <span class="setup-option-action">Choose folder &amp; use in place →</span>
           </button>
+          <div class="setup-option remote-option">
+            <span class="setup-icon">🌐</span>
+            <span class="setup-option-title">Load from HTTP server (LAN / LNA)</span>
+            <span class="setup-option-desc">Stream the extracted files from a CORS-enabled HTTP server,
+              for example <code>pwa-player-server docs --server --cors --lna local -p 8080</code>
+              or <code>node build/serve.mjs --host 0.0.0.0 --port 8080</code>. Chromium will ask for
+              Local Network Access permission when this page is hosted publicly and the server is on
+              your LAN.</span>
+            <label class="remote-label" for="setup-remote-url">Server URL (docs/ folder)</label>
+            <input id="setup-remote-url" class="remote-input" type="url" inputmode="url"
+                   placeholder="http://192.168.1.20:8080/" autocomplete="off" spellcheck="false">
+            <button id="setup-remote-btn" class="setup-remote-btn" type="button">Connect to server →</button>
+          </div>
         </div>
         <div id="setup-reconnect" class="setup-reconnect" hidden>
           <div>

@@ -580,8 +580,8 @@ node build/extract.mjs --clips all</code></pre>
        or deploy it to any static host / GitHub Pages.</p>
     <h3>Disc data source</h3>
     <p>Current source: <b>${esc(state.store ? state.store.modeLabel() : 'app files')}</b>.
-       The ISO and extracted resources are never shipped with the app; you can copy them into OPFS
-       or read them from a folder on disk.</p>
+       The ISO and extracted resources are never shipped with the app; you can copy them into OPFS,
+       read them from a folder on disk, or load them from a CORS-enabled HTTP server on your LAN.</p>
     <p><button type="button" class="ghost-btn dark" data-source-change="1">Change disc data source…</button></p>
     <h3>Credits &amp; licenses</h3>
     <p>RCO/playlist/ATRAC3+ reverse engineering and decoder derived from
@@ -1438,7 +1438,7 @@ function setSetupProgress(info) {
 
 function setSetupBusy(busy) {
   setupBusy = busy;
-  for (const id of ['setup-copy', 'setup-handle', 'setup-reconnect-btn', 'setup-bundled', 'setup-reset']) {
+  for (const id of ['setup-copy', 'setup-handle', 'setup-remote-btn', 'setup-reconnect-btn', 'setup-bundled', 'setup-reset']) {
     const el = $(id);
     if (el) el.disabled = busy;
   }
@@ -1470,7 +1470,11 @@ function showSetup(info = {}) {
   $('setup-handle').disabled = !hasPicker;
   $('setup-copy').disabled = !hasPicker;
   if (!hasPicker) {
-    setSetupStatus('This browser does not support the File System Access API (showDirectoryPicker). Use a Chromium-based browser to load the extracted disc folder.', true);
+    setSetupStatus('This browser does not support the File System Access API (showDirectoryPicker). Use a Chromium-based browser to load the extracted disc folder, or load it from an HTTP server below.', true);
+  }
+  const remoteInput = $('setup-remote-url');
+  if (remoteInput) {
+    remoteInput.value = info.remoteUrl || state.store?.getSavedRemote?.() || remoteInput.value || '';
   }
 }
 
@@ -1485,7 +1489,7 @@ async function openSetupFromApp() {
       handle = await state.store.getSavedHandle();
     }
   } catch (_) {}
-  showSetup({ bundled, handle, needsPermission: false });
+  showSetup({ bundled, handle, needsPermission: false, remoteUrl: state.store?.getSavedRemote?.() || '' });
 }
 
 function setupSetupUI() {
@@ -1543,6 +1547,28 @@ function setupSetupUI() {
       console.error(err);
       setSetupStatus(err?.message || String(err), true);
       setSetupBusy(false);
+    }
+  });
+
+  $('setup-remote-btn').addEventListener('click', async () => {
+    if (setupBusy) return;
+    const input = $('setup-remote-url');
+    setSetupBusy(true);
+    setSetupStatus('Contacting server…');
+    try {
+      await state.store.useRemote(input.value);
+      setSetupStatus('Server connected. Loading the title screen…');
+      location.reload();
+    } catch (err) {
+      console.error(err);
+      setSetupStatus(err?.message || String(err), true);
+      setSetupBusy(false);
+    }
+  });
+  $('setup-remote-url').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('setup-remote-btn').click();
     }
   });
 

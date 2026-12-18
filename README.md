@@ -84,6 +84,25 @@ visit it shows a loader with two options:
    re-grant read permission after restarts (the loader offers a *Reconnect*
    button).
 
+3. **Load from HTTP server (LAN / LNA)** — enter the URL of a CORS-enabled
+   server that exposes the generated `docs/` folder. Nothing is copied and no
+   folder permission is needed; the app fetches `catalog.json` and streams
+   textures, video, audio and the wasm decoder from that server. When the PWA
+   is hosted publicly (e.g. GitHub Pages) and the server is on your local
+   network, Chromium asks for Local Network Access permission (the same LNA
+   flow pwa-player uses); allow it to connect. The URL is remembered, and the
+   service worker never intercepts local-network requests.
+
+   Any static server with CORS and HTTP Range support works, for example:
+
+   ```bash
+   # bundled Node server (sends CORS + Range headers)
+   node build/serve.mjs --host 0.0.0.0 --port 8080 --dir docs
+
+   # pwa-player-server from ~/libraries/pwa-player/cors-bypass
+   ./pwa-player-server docs --server --cors --lna local -p 8080
+   ```
+
 The choice is remembered. Use **About → Change disc data source** to switch
 later, or **Clear stored disc data and start over** on the loader. If you serve
 a `docs/` folder that already contains the generated files (for example during

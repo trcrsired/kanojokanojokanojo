@@ -14,6 +14,7 @@ const DB_NAME = 'knj-data-v1';
 const DB_STORE = 'handles';
 const HANDLE_KEY = 'disc-root';
 const SOURCE_KEY = 'knj.source.v1';
+const REMOTE_KEY = 'knj.remote.v1';
 const OPFS_ROOT = 'knj-disc';
 const KEEP_DIRS = ['assets/', 'media/', 'wasm/'];
 
@@ -119,6 +120,25 @@ function splitPath(path) {
   return parts;
 }
 
+function normalizeRemoteUrl(input) {
+  let s = String(input || '').trim();
+  if (!s) throw new Error('Enter the URL of the HTTP server that serves the extracted files.');
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  let url;
+  try {
+    url = new URL(s);
+  } catch (_) {
+    throw new Error('That is not a valid URL: ' + input);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('Only http:// and https:// servers are supported.');
+  }
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
 function formatBytes(n) {
   if (!Number.isFinite(n)) return '—';
   if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB';
@@ -133,8 +153,10 @@ export class DiscStore {
   constructor() {
     this.mode = 'bundled';
     this.root = null;
+    this.remoteBase = null;
     this.cache = new Map();
     this._bundled = undefined;
+    this._remoteCatalog = new Map();
   }
 
   get isLocal() {
@@ -144,12 +166,26 @@ export class DiscStore {
   modeLabel() {
     if (this.mode === 'opfs') return 'OPFS copy';
     if (this.mode === 'handle') return this.root?.name ? `folder “${this.root.name}”` : 'on-disk folder';
+    if (this.mode === 'remote') return `server ${this.remoteBase || ''}`.trim();
     return 'app files';
+  }
+
+  remoteUrl(path) {
+    if (!this.remoteBase) throw new Error('No remote server is configured.');
+    const parts = splitPath(path).map((p) => encodeURIComponent(p));
+    return new URL(parts.join('/'), this.remoteBase).href;
   }
 
   cachedUrl(path) {
     if (this.mode === 'bundled') return './' + path;
+    if (this.mode === 'remote') {
+      try { return this.remoteUrl(path); } catch (_) { return null; }
+    }
     return this.cache.get(path) || null;
+  }
+
+  getSavedRemote() {
+    return localStorage.getItem(REMOTE_KEY) || '';
   }
 
   async boot() {
@@ -200,7 +236,30 @@ export class DiscStore {
       }
       return { needsSetup: true, handle, needsPermission: true, bundled: await this.peekBundled() };
     }
-    return { needsSetup: true, bundled: await this.peekBundled() };
+    if (source === 'remote') {
+      const saved = this.getSavedRemote();
+      if (!saved) {
+        return { needsSetup: true, bundled: await this.peekBundled(), error: 'No remote server URL is saved.' };
+      }
+      try {
+        this.remoteBase = normalizeRemoteUrl(saved);
+      } catch (err) {
+        return { needsSetup: true, bundled: await this.peekBundled(), error: err.message };
+      }
+      this.mode = 'remote';
+      try {
+        return { catalog: await this.readCatalog() };
+      } catch (err) {
+        return {
+          needsSetup: true,
+          remoteUrl: this.remoteBase,
+          bundled: await this.peekBundled(),
+          error: `Cannot read catalog.json from ${this.remoteBase}: ${err.message}. ` +
+            'Make sure the server is running with CORS enabled and reachable from this device.',
+        };
+      }
+    }
+    return { needsSetup: true, bundled: await this.peekBundled(), remoteUrl: this.getSavedRemote() };
   }
 
   async peekBundled() {
@@ -250,6 +309,36 @@ export class DiscStore {
     this.root = base;
     this.cache.clear();
     return this.readCatalog();
+  }
+
+  async useRemote(input) {
+    const base = normalizeRemoteUrl(input);
+    let res;
+    try {
+      res = await fetch(new URL('catalog.json', base).href, { mode: 'cors', cache: 'no-store' });
+    } catch (err) {
+      throw new Error(
+        `Could not reach ${base} (${err.message || 'network error'}). ` +
+        'Check the URL, that the server is reachable, and that CORS is enabled. ' +
+        'If the server is on your local network, allow the Local Network Access prompt in Chromium.'
+      );
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} while fetching ${base}catalog.json`);
+    let catalog;
+    try {
+      catalog = await res.json();
+    } catch (err) {
+      throw new Error(`${base}catalog.json is not valid JSON: ${err.message}`);
+    }
+    if (!catalog?.tracks?.length) throw new Error('catalog.json has no tracks');
+    localStorage.setItem(REMOTE_KEY, base);
+    localStorage.setItem(SOURCE_KEY, 'remote');
+    this.remoteBase = base;
+    this.mode = 'remote';
+    this.root = null;
+    this.cache.clear();
+    this._remoteCatalog.set('catalog.json', catalog);
+    return catalog;
   }
 
   async importToOpfs(dir, onProgress = () => {}) {
@@ -347,6 +436,7 @@ export class DiscStore {
 
   async clearAll() {
     localStorage.removeItem(SOURCE_KEY);
+    localStorage.removeItem(REMOTE_KEY);
     try { await idbDelete(HANDLE_KEY); } catch (_) {}
     try {
       const root = await navigator.storage.getDirectory();
@@ -380,6 +470,19 @@ export class DiscStore {
   }
 
   async readCatalog() {
+    if (this.mode === 'remote') {
+      let res;
+      try {
+        res = await fetch(this.remoteUrl('catalog.json'), { mode: 'cors', cache: 'no-store' });
+      } catch (err) {
+        throw new Error(err.message || 'network error');
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const catalog = await res.json();
+      if (!catalog?.tracks?.length) throw new Error('catalog.json has no tracks');
+      this._remoteCatalog.set('catalog.json', catalog);
+      return catalog;
+    }
     const handle = await this.getFileHandle('catalog.json');
     const file = await handle.getFile();
     const catalog = JSON.parse(await file.text());
@@ -389,6 +492,7 @@ export class DiscStore {
 
   async fileUrl(path) {
     if (this.mode === 'bundled') return './' + path;
+    if (this.mode === 'remote') return this.remoteUrl(path);
     const cached = this.cache.get(path);
     if (cached) return cached;
     const handle = await this.getFileHandle(path);
@@ -399,7 +503,7 @@ export class DiscStore {
   }
 
   async preloadCatalog(catalog, onProgress = () => {}) {
-    if (this.mode === 'bundled') return 0;
+    if (this.mode === 'bundled' || this.mode === 'remote') return 0;
     const paths = new Set();
     for (const rco of Object.values(catalog.rco || {})) {
       for (const img of Object.values(rco.images || {})) {

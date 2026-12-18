@@ -59,9 +59,21 @@ function safePath(urlPath) {
   return full;
 }
 
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range, If-Range, Content-Type',
+  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+};
+
 const server = http.createServer((req, res) => {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, CORS);
+    res.end();
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { Allow: 'GET, HEAD' });
+    res.writeHead(405, { Allow: 'GET, HEAD, OPTIONS', ...CORS });
     res.end();
     return;
   }
@@ -76,18 +88,17 @@ const server = http.createServer((req, res) => {
     try { stat = fs.statSync(file); } catch (_) { stat = null; }
   }
   if (!stat || !stat.isFile()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...CORS });
     res.end('404 Not Found');
     return;
   }
   const size = stat.size;
   const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
   const headers = {
+    ...CORS,
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
     'Cache-Control': file.endsWith('catalog.json') || file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600',
-    'Cross-Origin-Opener-Policy': 'same-origin',
-    'Cross-Origin-Embedder-Policy': 'require-corp',
   };
   const range = req.headers.range;
   if (range) {
@@ -96,7 +107,7 @@ const server = http.createServer((req, res) => {
       let start;
       let end;
       if (m[1] === '' && m[2] === '') {
-        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        res.writeHead(416, { 'Content-Range': `bytes */${size}`, ...CORS });
         res.end();
         return;
       } else if (m[1] === '') {
@@ -108,7 +119,7 @@ const server = http.createServer((req, res) => {
         end = m[2] === '' ? size - 1 : parseInt(m[2], 10);
       }
       if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
-        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        res.writeHead(416, { 'Content-Range': `bytes */${size}`, ...CORS });
         res.end();
         return;
       }

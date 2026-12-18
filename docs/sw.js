@@ -4,7 +4,7 @@
 // video seeking needs HTTP Range requests and the clips are large, so they are
 // streamed from the host (or the local extraction folder).
 
-const VERSION = 'knj-umd-v2';
+const VERSION = 'knj-umd-v3';
 const SHELL = [
   './',
   './index.html',
@@ -42,6 +42,16 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Local Network Access (LAN / loopback) targets must bypass the service
+  // worker so Chromium can show the LNA permission prompt and handle Range
+  // requests directly, like pwa-player does.
+  const host = url.hostname;
+  const isLocalHost =
+    host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') ||
+    host.startsWith('10.') || host.endsWith('.local') || host.endsWith('.lan') ||
+    host.endsWith('.internal') || host.startsWith('fe80:') || host.startsWith('fc') ||
+    host.startsWith('fd');
+  if (isLocalHost) return;
   // Never intercept media streams: Range requests must reach the server.
   if (url.pathname.includes('/media/')) return;
 
