@@ -47,7 +47,13 @@ function findIso(explicit) {
       if (/\.iso$/i.test(f)) candidates.push(path.join(dir, f));
     }
   }
-  if (!candidates.length) throw new Error('no .ISO found; pass --iso <path>');
+  if (!candidates.length) {
+    throw new Error(
+      'no .ISO found. Download the disc image yourself (it is not bundled):\n' +
+      '  https://archive.org/download/kanojo-x-kanojo-x-kanojo-sanshimai-to-no-doki-doki-kyoudou-seikatsu-umd-pg\n' +
+      'Then pass --iso <path> or place the .ISO next to the repo.'
+    );
+  }
   return candidates[0];
 }
 

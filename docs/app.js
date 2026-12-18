@@ -1373,7 +1373,10 @@ function showBootError(err) {
   div.innerHTML = `
     <h1>Disc catalog not built yet</h1>
     <p>The PWA needs <code>docs/catalog.json</code> and the extracted disc assets, which are
-       generated from your own copy of the UMD Video ISO and are not committed to git.</p>
+       generated from your own copy of the UMD Video ISO and are not committed to git.
+       Download the disc image yourself (too large to bundle):</p>
+    <p><a href="https://archive.org/download/kanojo-x-kanojo-x-kanojo-sanshimai-to-no-doki-doki-kyoudou-seikatsu-umd-pg"
+          target="_blank" rel="noopener">archive.org — Kanojo x Kanojo x Kanojo UMD-PG disc image</a></p>
     <pre><code>bash build/build-core.sh
 node build/extract.mjs --iso "/path/to/Kanojo x Kanojo x Kanojo ... Disc 1.ISO" --clips all</code></pre>
     <p style="opacity:.65;font-size:12px">Error: ${esc(err?.message || String(err))}</p>`;

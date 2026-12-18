@@ -28,11 +28,24 @@ generated from the ISO by the extraction script and are gitignored.
 
 - Linux/macOS with `clang++` configured for `wasm32-wasip1` (see
   `WASM_CONFIG` below), `7z` (p7zip), `ffmpeg` and Node.js ≥ 20.
-- Your own copy of the UMD Video ISO.
+- Your own copy of the UMD Video ISO — **not included in this repository**.
 - The wasm sysroot config used during development:
   `$HOME/cfgs/wasm32-wasip1-noeh-nomtg.cfg` (override with `WASM_CONFIG=...`).
   It enables `-fherbceptions` / `-lherbceptions` and no exception unwinding,
   matching the rest of the toolchain.
+
+### Download the disc image yourself
+
+The ISO and all extracted resources are intentionally excluded from git because
+of their size and copyright status. Download the disc image directly from the
+Internet Archive:
+
+<https://archive.org/download/kanojo-x-kanojo-x-kanojo-sanshimai-to-no-doki-doki-kyoudou-seikatsu-umd-pg>
+
+Place the `.ISO` next to the repository (or pass `--iso <path>` to the extractor).
+`build/extract.mjs` will find it automatically in the repo or its parent
+directory. Only run the extractor on a disc image you are legally entitled to
+use.
 
 ## Build from your ISO
 

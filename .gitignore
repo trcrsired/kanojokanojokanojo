@@ -1,4 +1,8 @@
 # Generated from the user's own ISO — never commit disc content
+*.iso
+*.ISO
+/UMD_VIDEO/
+
 /docs/catalog.json
 /docs/media/
 /docs/assets/rco/
