@@ -144,8 +144,17 @@
 
     <!-- ── PLAYER ───────────────────────────────────────────────────── -->
     <section id="player" class="screen player-screen">
-      <div class="video-wrap" id="video-wrap">
-        <video id="video" playsinline preload="auto"></video>
+      <div class="player-stage" id="player-stage">
+        <div class="video-frame" id="video-frame">
+          <div class="video-wrap" id="video-wrap">
+            <video id="video" playsinline preload="auto"></video>
+          </div>
+          <div class="select-overlay" id="select-overlay" role="group" aria-label="Disc selection" hidden>
+            <div class="select-frames" id="select-frames"></div>
+            <div class="select-password" id="select-password"></div>
+            <div class="select-choices" id="select-choices"></div>
+          </div>
+        </div>
       </div>
       <div class="player-loading" id="player-loading">
         <div class="spinner"></div>
@@ -161,6 +170,7 @@
           <div class="osd-top-right">
             <button id="pl-bookmark" class="osd-btn" title="Bookmark (B)">★ <span class="hide-sm">Bookmark</span></button>
             <button id="pl-panel-toggle" class="osd-btn" title="Chapters (C)">☰ <span class="hide-sm">Chapters</span></button>
+            <button id="rotationBtn" class="osd-btn" title="Rotate screen (R)" aria-label="Rotate screen">⟳</button>
             <button id="pl-fullscreen" class="osd-btn" title="Fullscreen (F)">⛶</button>
           </div>
         </div>

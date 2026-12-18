@@ -165,7 +165,9 @@ Custom controls overlay the video; the OSD auto-hides while playing.
 | Input | Action |
 | --- | --- |
 | Space / K / click video | play / pause |
-| ← / → | seek ∓5 s |
+| ← / → | seek ∓5 s (or move selection focus) |
+| ↑ / ↓ / ← / → + Enter | navigate and confirm the disc selection window |
+| R / ⟳ button | rotate the video view 90° (never forced; default upright/portrait) |
 | F / double-click | fullscreen |
 | M | mute |
 | B | add/remove bookmark at the current time |
@@ -175,8 +177,13 @@ Custom controls overlay the video; the OSD auto-hides while playing.
 
 The side panel lists the playlist chapter markers, bookmarks in the current
 scene, all scenes (for quick switching) and technical info (clip, marker times,
-ATRAC3+ frame count). Playback position is saved to `localStorage`; reaching
-the end shows an end card with next/replay/scene-select/title actions.
+ATRAC3+ frame count). Playback follows the disc's own VSMX flow: end-of-clip
+branches and the special select-page markers open the original
+`page_SelectWindow` highlight frames and six-digit password overlay, with
+keyboard/touch choice navigation, automatic short control-clip transitions and
+branching state persisted in `localStorage` (including a pending choice on
+reload). The original `TEX_TITLE_*`/`TEX_SELECT_*`/`TEX_PW_NUM_*` art is used
+throughout, with no extra text overlays during selection.
 
 ### Audio
 
@@ -204,6 +211,7 @@ build/
   extract.mjs              ISO → docs/ extraction pipeline + catalog
 docs/
   index.html, style.css, app.js, atrac.js   PWA (no bundler, ES modules)
+  scene-data.js                             SceneControl + VSMX branch table
   store.js                                  first-run OPFS / folder-handle loader
   manifest.json, sw.js                      installable + offline shell
   icons/                                    generated project icons (not disc art)
@@ -237,12 +245,17 @@ third_party/umdplay/       upstream UMDPlay licenses and NOTICE
 
 ### Runtime fidelity notes
 
-The full VSMX VM is not executed in the browser. Screen transitions, button
-hover/pressed states, alpha fades and the original layout/art are reproduced
-from the decoded scripts and real RCO textures, while the scene browser,
-bookmarks and player controls are PWA additions. The title buttons' final
-on-screen placement uses the visible free area of the title background rather
-than reproducing the script's `TitleFadeIn` tween exactly.
+The full VSMX VM is not executed in the browser. Its branch subroutines were
+evaluated offline into `docs/scene-data.js` (`SceneControl` mappings and
+reachable `(scene, flags)` transitions), and the browser drives the same
+playlist/branch logic, including the special select pages (`119`–`124` and
+`282`), marker loop regions, password modulation and pause/loop behavior.
+Screen transitions, button hover/pressed states, alpha fades and the original
+layout/art are reproduced from the decoded scripts and real RCO textures,
+while the scene browser, bookmarks, rotation preference and player controls
+are PWA additions. The title buttons' final on-screen placement uses the
+visible free area of the title background rather than reproducing the
+script's `TitleFadeIn` tween exactly.
 
 ## Known limitations
 
@@ -251,7 +264,9 @@ than reproducing the script's `TitleFadeIn` tween exactly.
 - Disc 1 has no `JA100003.RCO` (EXTRA) resource; EXTRA falls back to the
   password/disc-change screen. Disc 2/3 clips and passwords are out of scope.
 - The weblink target is the original dead Mediaclip URL.
-- Browser autoplay policies may require one click before audio starts.
+- Browser autoplay policies may require one click before audio starts; the
+  first title START/LOAD click synchronously unlocks WebAudio and starts muted
+  video playback, after which branch transitions auto-play.
 - Video codec support depends on the browser (H.264 720x480 Main, yuv420p).
 
 ## Credits & license

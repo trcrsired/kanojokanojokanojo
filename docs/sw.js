@@ -4,12 +4,13 @@
 // video seeking needs HTTP Range requests and the clips are large, so they are
 // streamed from the host (or the local extraction folder).
 
-const VERSION = 'knj-umd-v5';
+const VERSION = 'knj-umd-v6';
 const SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './scene-data.js',
   './atrac.js',
   './store.js',
   './manifest.json',

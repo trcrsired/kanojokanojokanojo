@@ -7,11 +7,13 @@
 
 import { AtracAudioEngine, loadAtracWasm } from './atrac.js';
 import { DiscStore, formatBytes } from './store.js';
+import { SCENE_CONTROL, TRANSITIONS, PASSWORD_PATTERN } from './scene-data.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_PROGRESS = 'knj.progress.v1';
 const STORE_BOOKMARKS = 'knj.bookmarks.v1';
 const STORE_SETTINGS = 'knj.settings.v1';
+const STORE_GAME = 'knj.game.v1';
 
 const state = {
   catalog: null,
@@ -25,6 +27,7 @@ const state = {
   playToken: 0,
   progressTimer: 0,
   idleTimer: 0,
+  gameRaf: 0,
   seeking: false,
   panelTab: 'chapters',
   chapterIndex: -1,
@@ -36,8 +39,18 @@ const state = {
   bookmarks: [],
   volume: 0.8,
   muted: false,
+  rotation: 0,
   pendingResume: null,
   titleVideoReady: false,
+  // Interactive disc flow state (SceneControl + VSMX subroutine branch table).
+  game: {
+    active: false,
+    scene: 100,
+    flags: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    select: null,
+    pendingRestoreSelect: null,
+    markTriggered: false,
+  },
 };
 
 // ── Small helpers ───────────────────────────────────────────────────────────
@@ -134,11 +147,141 @@ function getDuration() {
   return state.track?.duration || 0;
 }
 
+// ── Disc flow helpers (SceneControl / VSMX branch table) ────────────────────
+function sceneInfo(scene) {
+  const e = SCENE_CONTROL[String(scene)];
+  return e ? { playlist: e[0], saveNo: e[1], clip: e[0] % 100 } : null;
+}
+
+function sceneClip(scene) {
+  const info = sceneInfo(scene);
+  return info ? info.clip : null;
+}
+
+function scenePlaylist(scene) {
+  const info = sceneInfo(scene);
+  return info ? info.playlist : null;
+}
+
+function sceneSaveNo(scene) {
+  const info = sceneInfo(scene);
+  return info ? info.saveNo : 0;
+}
+
+function sceneForClip(clipNumber) {
+  const clip = Number(clipNumber) || 0;
+  let best = null;
+  for (const key of Object.keys(SCENE_CONTROL)) {
+    const scene = Number(key);
+    if (sceneClip(scene) !== clip) continue;
+    if (best == null || scenePlaylist(scene) < scenePlaylist(best)) best = scene;
+  }
+  return best;
+}
+
+function isSpecialSelectPage(scene) {
+  if (scene === 282) return 5;
+  if (scene >= 119 && scene <= 124) return 4;
+  return 0;
+}
+
+function calcOneDigit(n) {
+  n = Number(n) || 0;
+  if (n < 0) return '0';
+  if (n > 9) return '9';
+  return String(Math.trunc(n));
+}
+
+function makePassword(scene, flags) {
+  let saveStr = String(sceneSaveNo(scene));
+  if (saveStr.length < 2) saveStr = ('0' + saveStr).substring(0, 2);
+  const saveNum = parseInt(saveStr, 10) || 0;
+  const arr = new Array(6);
+  if (saveNum >= 22 || saveNum === 15) {
+    arr[0] = calcOneDigit(flags[5]);
+    arr[1] = calcOneDigit(flags[6]);
+    arr[2] = calcOneDigit(flags[7]);
+    arr[3] = '0';
+    arr[4] = saveStr.charAt(0);
+    arr[5] = saveStr.charAt(1);
+  } else {
+    arr[0] = calcOneDigit(flags[0]);
+    arr[1] = calcOneDigit(flags[1]);
+    arr[2] = calcOneDigit(flags[2]);
+    arr[3] = calcOneDigit(flags[3]);
+    arr[4] = saveStr.charAt(0);
+    arr[5] = saveStr.charAt(1);
+  }
+  const last = parseInt(arr[5], 10) || 0;
+  const row = PASSWORD_PATTERN[last] || PASSWORD_PATTERN[0];
+  const out = [
+    arr[5],
+    arr[row[0] - 1],
+    arr[row[1] - 1],
+    arr[row[2] - 1],
+    arr[row[3] - 1],
+    arr[row[4] - 1],
+  ];
+  return out.join('');
+}
+
+function getTransition(scene, flags) {
+  const digits = (flags || []).map((n) => String(Math.max(0, Math.min(9, Number(n) || 0)))).join('').padEnd(9, '0').slice(0, 9);
+  const exact = TRANSITIONS[`${scene}:${digits}`];
+  if (exact) return exact;
+  // Scene browser / Load can start mid-story with flags that are not on a
+  // reachable path; every scene has a deterministic zero-flag transition.
+  return TRANSITIONS[`${scene}:000000000`] || null;
+}
+
 // ── Persistence ─────────────────────────────────────────────────────────────
+function loadSavedGame() {
+  try {
+    const g = JSON.parse(localStorage.getItem(STORE_GAME) || 'null');
+    if (!g || !g.scene || !sceneInfo(g.scene)) return null;
+    const flags = Array.isArray(g.flags) ? g.flags.slice(0, 9).map((n) => Math.max(0, Math.min(9, Number(n) || 0))) : [];
+    while (flags.length < 9) flags.push(0);
+    const sel = g.select && Array.isArray(g.select.branchAddr) ? g.select : null;
+    return {
+      scene: Number(g.scene),
+      flags,
+      number: g.number ? pad5(g.number) : null,
+      t: Number.isFinite(g.t) && g.t >= 0 ? g.t : 0,
+      duration: Number.isFinite(g.duration) ? g.duration : 0,
+      select: sel,
+      updatedAt: g.updatedAt || 0,
+    };
+  } catch (_) {}
+  return null;
+}
+
+function serializeSelect(sel) {
+  if (!sel) return null;
+  return {
+    request: sel.request,
+    max: sel.max,
+    cursel: sel.cursel,
+    branchAddr: sel.branchAddr.slice(),
+    sceneRem: sel.sceneRem,
+    special: sel.special,
+    flagsAfter: sel.flagsAfter ? sel.flagsAfter.slice() : null,
+    password: sel.password,
+  };
+}
+
+function clearSavedGame() {
+  try { localStorage.removeItem(STORE_GAME); } catch (_) {}
+}
+
 function loadProgress() {
+  const g = loadSavedGame();
+  if (g && g.number) return g;
   try {
     const p = JSON.parse(localStorage.getItem(STORE_PROGRESS) || 'null');
-    if (p && p.number && Number.isFinite(p.t) && p.t >= 0) return p;
+    if (p && p.number && Number.isFinite(p.t) && p.t >= 0) {
+      const scene = p.scene || sceneForClip(parseInt(p.number, 10) || 0) || 100;
+      return { ...p, scene, flags: [0, 0, 0, 0, 0, 0, 0, 0, 0], select: null };
+    }
   } catch (_) {}
   return null;
 }
@@ -146,9 +289,38 @@ function loadProgress() {
 function saveProgress() {
   if (!state.track || !state.video) return;
   const v = state.video;
-  const t = v.currentTime;
+  const t = v.currentTime || 0;
   if (!Number.isFinite(t)) return;
   const d = getDuration();
+  if (state.game.active && sceneInfo(state.game.scene)) {
+    const pending = state.game.select;
+    // While waiting on a selection, keep the exact selection state so a
+    // reload restores the branch prompt instead of skipping it.
+    let savedT = t;
+    if (pending) savedT = Math.min(t, d || t);
+    else if (v.ended || (d > 0 && t >= d - 0.05)) savedT = 0;
+    try {
+      localStorage.setItem(STORE_GAME, JSON.stringify({
+        scene: state.game.scene,
+        flags: state.game.flags.slice(),
+        number: state.track.number,
+        t: savedT,
+        duration: d || state.track.duration,
+        select: serializeSelect(pending),
+        updatedAt: Date.now(),
+      }));
+    } catch (_) {}
+    try {
+      localStorage.setItem(STORE_PROGRESS, JSON.stringify({
+        number: state.track.number,
+        clip: state.track.clip,
+        t: savedT,
+        duration: d || state.track.duration,
+        updatedAt: Date.now(),
+      }));
+    } catch (_) {}
+    return;
+  }
   if (v.ended || (d > 0 && t >= d - 0.6)) {
     localStorage.removeItem(STORE_PROGRESS);
     return;
@@ -166,6 +338,7 @@ function saveProgress() {
 
 function clearProgress() {
   try { localStorage.removeItem(STORE_PROGRESS); } catch (_) {}
+  clearSavedGame();
 }
 
 function loadBookmarks() {
@@ -188,18 +361,50 @@ function saveBookmarks() {
   try { localStorage.setItem(STORE_BOOKMARKS, JSON.stringify(state.bookmarks)); } catch (_) {}
 }
 
+function normalizeRotation(deg) {
+  const rounded = Math.round((Number(deg) || 0) / 90) * 90;
+  return ((rounded % 360) + 360) % 360;
+}
+
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_SETTINGS) || 'null');
     if (s) {
       if (Number.isFinite(s.volume)) state.volume = Math.max(0, Math.min(1, s.volume));
       if (typeof s.muted === 'boolean') state.muted = s.muted;
+      if (Number.isFinite(s.rotation)) state.rotation = normalizeRotation(s.rotation);
     }
   } catch (_) {}
 }
 
 function saveSettings() {
-  try { localStorage.setItem(STORE_SETTINGS, JSON.stringify({ volume: state.volume, muted: state.muted })); } catch (_) {}
+  try {
+    localStorage.setItem(STORE_SETTINGS, JSON.stringify({
+      volume: state.volume,
+      muted: state.muted,
+      rotation: normalizeRotation(state.rotation),
+    }));
+  } catch (_) {}
+}
+
+function applyRotation() {
+  const stage = $('player-stage');
+  if (stage) {
+    stage.classList.toggle('rot90', state.rotation === 90);
+    stage.classList.toggle('rot180', state.rotation === 180);
+    stage.classList.toggle('rot270', state.rotation === 270);
+  }
+  const btn = $('rotationBtn');
+  if (btn) {
+    btn.title = `Rotate screen (current ${state.rotation}°) (R)`;
+    btn.setAttribute('aria-label', `Rotate screen, currently ${state.rotation} degrees`);
+  }
+}
+
+function rotateScreen() {
+  state.rotation = normalizeRotation(state.rotation + 90);
+  saveSettings();
+  applyRotation();
 }
 
 // ── Modals & screens ────────────────────────────────────────────────────────
@@ -270,16 +475,17 @@ function renderTitle() {
 }
 
 function onTitleStart() {
+  unlockAudio();
   const p = loadProgress();
   const d = p ? (p.duration || 0) : 0;
-  if (p && p.t > 1 && p.number && (!d || p.t < d - 1)) {
+  if (p && p.number && (p.select || (p.t > 1 && (!d || p.t < d - 1)))) {
     state.pendingResume = p;
     const msg = $('resume-info');
     msg.textContent = `Scene ${pad5(p.number)} · ${fmtTime(p.t)} / ${fmtTime(d)}`;
     openModal('resume-modal');
     return;
   }
-  playTrack(state.catalog.startClip || 3, { time: 0 });
+  startFreshGame();
 }
 
 function onTitleLoad() {
@@ -481,7 +687,7 @@ function onLoadOk() {
   const numStr = pad5(num);
   const track = state.catalog.tracks.find((t) => !t.placeholder && parseInt(t.number, 10) === num);
   if (track && track.available) {
-    playTrack(track.number, { time: 0 });
+    startFromClip(track.number, { time: 0 });
     return;
   }
   state.loadMsg = 2;
@@ -601,6 +807,14 @@ function getAudioContext() {
   }
   if (sharedCtx.state === 'suspended') sharedCtx.resume().catch(() => {});
   return sharedCtx;
+}
+
+// Must be called synchronously inside a user gesture handler so WebAudio is
+// unlocked before any await (fetch/metadata/wasm) can outlive the gesture.
+function unlockAudio() {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+  return ctx;
 }
 
 function ensureWasm() {
@@ -745,20 +959,379 @@ function startProgressTimer() {
   }, 500);
 }
 
-async function playTrack(number, { time = 0, autoplay = true } = {}) {
+// ── Interactive selection window (JA100001 page_SelectWindow) ───────────────
+// Cxywh values from SelectObjXYWH: [posXL, posXR, posY] in the disc's
+// 854x480 design space centred on (0,0) with positive Y upward.
+const SELECT_XYWH = [
+  [-139, 139, 101], [-139, 139, 41], [0, 0, 0], [0, 0, 0], [0, 0, 0],
+  [-139, 139, 130], [-139, 139, 70], [-139, 139, 10], [0, 0, 0], [0, 0, 0],
+  [-160, 0, 94], [161, 0, 94], [-160, 0, -102], [161, 0, -102], [0, 0, 0],
+  [-290, 139, -6], [-146, 139, -6], [0, 139, -6], [146, 139, -6], [291, 139, -6],
+];
+
+function styleDesignRect(el, x, y, w, h) {
+  el.style.left = pctLeft(x, w);
+  el.style.top = pctTop(y, h);
+  el.style.width = (w / 854 * 100).toFixed(3) + '%';
+  el.style.height = (h / 480 * 100).toFixed(3) + '%';
+}
+
+function renderSelectFrames() {
+  const sel = state.game.select;
+  const frames = $('select-frames');
+  const pw = $('select-password');
+  if (!frames || !pw) return;
+  frames.innerHTML = '';
+  pw.innerHTML = '';
+  if (!sel) return;
+  const rect = SELECT_XYWH[(sel.max - 2) * 5 + sel.cursel] || [0, 0, 0];
+  const [posXL, posXR, posY] = rect;
+  const addFrame = (tex, x, y, w, h) => {
+    const url = rcoUrl('JA100001', tex);
+    if (!url) return;
+    const img = document.createElement('img');
+    img.className = 'sel-frame';
+    img.src = url;
+    img.alt = '';
+    img.draggable = false;
+    styleDesignRect(img, x, y, w, h);
+    frames.appendChild(img);
+  };
+  if (sel.max === 2 || sel.max === 3) {
+    addFrame('TEX_SELECT_02L', posXL, posY, 278, 43);
+    addFrame('TEX_SELECT_02R', posXR, posY, 278, 43);
+  } else if (sel.max === 4) {
+    addFrame('TEX_SELECT_04L', posXL, posY, 300, 184);
+  } else if (sel.max === 5) {
+    addFrame('TEX_SELECT_05L', posXL, posY, 128, 360);
+  }
+  // SelectBox_Disp skips the password digits only for scene 209.
+  if (sel.sceneRem !== 209) {
+    const passwd = sel.password || makePassword(sel.sceneRem, state.game.flags) || '000000';
+    for (let i = 0; i < 6; i++) {
+      const digit = passwd.charAt(i) || '0';
+      const url = rcoUrl('JA100001', `TEX_PW_NUM_${digit}`);
+      if (!url) continue;
+      const img = document.createElement('img');
+      img.className = 'sel-pw';
+      img.src = url;
+      img.alt = '';
+      img.draggable = false;
+      styleDesignRect(img, 140 + i * 40, -200, 31, 32);
+      pw.appendChild(img);
+    }
+  }
+}
+
+function renderSelectChoices() {
+  const sel = state.game.select;
+  const wrap = $('select-choices');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (!sel) return;
+  for (let i = 0; i < sel.max; i++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sel-choice';
+    btn.dataset.index = String(i);
+    btn.tabIndex = -1;
+    btn.setAttribute('aria-label', `Choice ${i + 1}`);
+    const [posXL, posXR, posY] = SELECT_XYWH[(sel.max - 2) * 5 + i] || [0, 0, 0];
+    if (sel.max <= 3) styleDesignRect(btn, 0, posY, 560, 56);
+    else if (sel.max === 4) styleDesignRect(btn, posXL, posY, 300, 184);
+    else styleDesignRect(btn, posXL, posY, 128, 360);
+    wrap.appendChild(btn);
+  }
+}
+
+function showSelect(sel) {
+  state.game.select = sel;
+  const overlay = $('select-overlay');
+  if (overlay) overlay.hidden = false;
+  const screen = $('player');
+  if (screen) screen.classList.add('selecting');
+  renderSelectFrames();
+  renderSelectChoices();
+  saveProgress();
+}
+
+function hideSelect() {
+  state.game.select = null;
+  const overlay = $('select-overlay');
+  if (overlay) overlay.hidden = true;
+  const frames = $('select-frames');
+  const pw = $('select-password');
+  const choices = $('select-choices');
+  if (frames) frames.innerHTML = '';
+  if (pw) pw.innerHTML = '';
+  if (choices) choices.innerHTML = '';
+  const screen = $('player');
+  if (screen) screen.classList.remove('selecting');
+}
+
+function updateSelectFocus(cursel) {
+  const sel = state.game.select;
+  if (!sel) return;
+  const max = sel.max || 1;
+  sel.cursel = ((cursel % max) + max) % max;
+  renderSelectFrames();
+  saveProgress();
+}
+
+function moveSelectFocus(dir) {
+  const sel = state.game.select;
+  if (!sel) return;
+  const max = sel.max;
+  let c = sel.cursel;
+  if (dir === 'up') {
+    if (max === 4) c ^= 2;
+    else if (max === 5) { /* no-op */ }
+    else c = (c + max - 1) % max;
+  } else if (dir === 'down') {
+    if (max === 4) c ^= 2;
+    else if (max === 5) { /* no-op */ }
+    else c = (c + 1) % max;
+  } else if (dir === 'left') {
+    if (max === 4) c ^= 1;
+    else if (max === 5) c = (c + 4) % 5;
+  } else if (dir === 'right') {
+    if (max === 4) c ^= 1;
+    else if (max === 5) c = (c + 1) % 5;
+  }
+  if (c !== sel.cursel) updateSelectFocus(c);
+}
+
+function confirmSelectChoice(index) {
+  const sel = state.game.select;
+  if (!sel) return;
+  if (Number.isInteger(index)) sel.cursel = index;
+  const target = sel.branchAddr[sel.cursel];
+  if (target == null) return;
+  const flags = state.game.flags.slice();
+  playScene(target, { time: 0, flags });
+}
+
+// Marker helpers (catalog marker times are relative to the playlist entry).
+function markerRelTime(m) {
+  return Math.max(0, m.seconds - (state.track?.start || 0));
+}
+
+function specialMarkTime() {
+  if (!state.track) return null;
+  const m = (state.track.markers || []).find((x) => x.flag === 16 && String(x.name || '').toLowerCase() === 'mark');
+  return m ? markerRelTime(m) : null;
+}
+
+function specialLoopRegion() {
+  if (!state.track) return null;
+  const ms = state.track.markers || [];
+  const find = (name) => {
+    const m = ms.find((x) => x.flag === 5 && String(x.name || '').toLowerCase() === name);
+    return m ? markerRelTime(m) : null;
+  };
+  let a = find('loops');
+  let b = find('loope');
+  if (a != null && b != null && b > a) return { start: a, end: b };
+  const f5 = ms.filter((x) => x.flag === 5).map(markerRelTime).sort((x, y) => x - y);
+  if (f5.length >= 3 && f5[2] > f5[1]) return { start: f5[1], end: f5[2] };
+  return null;
+}
+
+function enterSpecialSelect(scene, special) {
+  const tr = getTransition(scene, state.game.flags);
+  if (!tr || !tr[1]) return;
+  state.game.flags = tr[3].slice();
+  const sel = {
+    request: tr[1],
+    max: tr[1],
+    cursel: 0,
+    branchAddr: tr[2].slice(),
+    sceneRem: scene,
+    special,
+    flagsAfter: state.game.flags.slice(),
+    password: makePassword(scene, state.game.flags),
+  };
+  showSelect(sel);
+}
+
+function gameTick(t) {
+  if (state.screen !== 'player' || !state.track || !state.game.active) return;
+  const scene = state.game.scene;
+  const special = isSpecialSelectPage(scene);
+  if (special && !state.game.markTriggered) {
+    const mt = specialMarkTime();
+    if (mt != null && t + 0.005 >= mt) {
+      state.game.markTriggered = true;
+      enterSpecialSelect(scene, special);
+    }
+  }
+  if (state.game.select && state.game.select.special) {
+    const loop = specialLoopRegion();
+    const v = state.video;
+    if (loop && v && !v.paused) {
+      if (v.ended || t >= loop.end) {
+        try { v.currentTime = loop.start; } catch (_) {}
+        updateSeekUI();
+      }
+    }
+  }
+}
+
+function startGameTicker() {
+  stopGameTicker();
+  const step = () => {
+    state.gameRaf = 0;
+    if (state.screen !== 'player' || !state.track) return;
+    gameTick(state.video?.currentTime || 0);
+    state.gameRaf = requestAnimationFrame(step);
+  };
+  state.gameRaf = requestAnimationFrame(step);
+}
+
+function stopGameTicker() {
+  if (state.gameRaf) cancelAnimationFrame(state.gameRaf);
+  state.gameRaf = 0;
+}
+
+async function playScene(scene, { time = 0, flags = null, restoreSelect = null } = {}) {
+  const sceneNo = Number(scene);
+  const info = sceneInfo(sceneNo);
+  if (!info) {
+    toast(`Scene ${sceneNo} is not in SceneControl`, 2200);
+    return;
+  }
+  const track = findTrack(info.clip);
+  if (!track || !track.available) {
+    toast(`Scene ${sceneNo} clip ${pad5(info.clip)} is not extracted yet — run: node build/extract.mjs --clips all`, 3600);
+    return;
+  }
+  // Persist the previous scene (including any pending selection) first.
+  saveProgress();
+  hideSelect();
+  state.game.active = true;
+  state.game.scene = sceneNo;
+  if (flags) {
+    const f = flags.slice(0, 9).map((n) => Math.max(0, Math.min(9, Number(n) || 0)));
+    while (f.length < 9) f.push(0);
+    state.game.flags = f;
+  } else {
+    if (!Array.isArray(state.game.flags) || state.game.flags.length !== 9) {
+      state.game.flags = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    }
+  }
+  state.game.select = null;
+  state.game.pendingRestoreSelect = restoreSelect ? serializeSelect(restoreSelect) : null;
+  state.game.markTriggered = !!(restoreSelect && restoreSelect.special);
+  return playTrack(track.number, {
+    time,
+    flowScene: sceneNo,
+    allowPlaceholder: true,
+    skipSaveOld: true,
+  });
+}
+
+function startFreshGame() {
+  clearProgress();
+  state.game.active = true;
+  state.game.scene = 100;
+  state.game.flags = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  state.game.select = null;
+  state.game.markTriggered = false;
+  playScene(100, { time: 0, flags: [0, 0, 0, 0, 0, 0, 0, 0, 0] });
+}
+
+function startFromClip(number, { time = 0 } = {}) {
+  const clip = parseInt(pad5(number), 10) || 0;
+  const scene = sceneForClip(clip);
+  if (scene == null) {
+    toast(`Scene ${pad5(number)} not found on this disc`, 2200);
+    return;
+  }
+  playScene(scene, { time, flags: [0, 0, 0, 0, 0, 0, 0, 0, 0] });
+}
+
+function resumeSavedGame(saved) {
+  if (!saved) { startFreshGame(); return; }
+  if (saved.scene && sceneInfo(saved.scene)) {
+    playScene(saved.scene, {
+      time: saved.t || 0,
+      flags: saved.flags || [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      restoreSelect: saved.select || null,
+    });
+  } else {
+    startFromClip(saved.number, { time: saved.t || 0 });
+  }
+}
+
+function resolveFlowEnd() {
+  const scene = state.game.scene;
+  const pl = scenePlaylist(scene);
+  if (pl != null && pl % 100 === 1) {
+    // PlayListEnd: g_playListCount == 1 -> BackTitle
+    state.game.active = false;
+    leavePlayerToTitle();
+    return;
+  }
+  const tr = getTransition(scene, state.game.flags);
+  if (!tr) {
+    showFallbackEnd();
+    return;
+  }
+  const [nextScene, bc, branchAddr, flagsAfter] = tr;
+  state.game.flags = flagsAfter.slice();
+  if (!bc) {
+    if (!sceneInfo(nextScene)) {
+      showFallbackEnd();
+      return;
+    }
+    playScene(nextScene, { time: 0, flags: state.game.flags });
+    return;
+  }
+  const special = isSpecialSelectPage(scene);
+  const sel = {
+    request: bc,
+    max: bc,
+    cursel: 0,
+    branchAddr: branchAddr.slice(),
+    sceneRem: scene,
+    special,
+    flagsAfter: state.game.flags.slice(),
+    password: makePassword(scene, state.game.flags),
+  };
+  state.game.markTriggered = true;
+  showSelect(sel);
+}
+
+function showFallbackEnd() {
+  clearTimeout(state.idleTimer);
+  const screen = $('player');
+  screen.classList.remove('idle', 'playing');
+  screen.classList.add('paused');
+  updatePlayButton();
+  const next = nextAvailableTrack(state.track, +1);
+  $('end-title').textContent = `Scene ${state.track.number}`;
+  $('end-next').style.display = next ? '' : 'none';
+  $('end-next-label').textContent = next ? `· ${next.number}` : '';
+  $('end-overlay').classList.add('show');
+}
+
+async function playTrack(number, { time = 0, autoplay = true, flowScene = null, allowPlaceholder = false, skipSaveOld = false } = {}) {
   const track = findTrack(number);
-  if (!track || track.placeholder || !track.available) {
+  if (!track || (!allowPlaceholder && track.placeholder) || !track.available) {
     toast(track ? `Scene ${pad5(number)} is not extracted yet — run: node build/extract.mjs --clips all` : `Scene ${pad5(number)} not found`);
     return;
   }
 
-  saveProgress();
+  // Unlock WebAudio synchronously while the click/key gesture is active.
+  unlockAudio();
+  if (!skipSaveOld) saveProgress();
   if (state.engine) {
     try { state.engine.dispose(); } catch (_) {}
     state.engine = null;
   }
   if (state.progressTimer) { clearInterval(state.progressTimer); state.progressTimer = 0; }
   clearTimeout(state.idleTimer);
+  stopGameTicker();
   closeAllModals();
 
   const token = ++state.playToken;
@@ -784,21 +1357,8 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
 
   const video = state.video;
   video.muted = true;
-  let videoUrl;
-  try {
-    videoUrl = await state.store.fileUrl(track.video);
-  } catch (err) {
-    console.error('[video] could not read clip', err);
-    if (token !== state.playToken) return;
-    setLoading(false);
-    toast('Cannot read the clip file. Reconnect the disc folder from About → Change disc data source.', 4200);
-    if (state.store.mode === 'handle') openSetupFromApp();
-    return;
-  }
-  if (token !== state.playToken) return;
-  video.src = videoUrl;
-  video.load();
 
+  // Kick off audio load/decode in parallel with the video element.
   const audioPromise = (async () => {
     try {
       const ctx = getAudioContext();
@@ -818,6 +1378,21 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
       return { error: err };
     }
   })();
+
+  let videoUrl;
+  try {
+    videoUrl = await state.store.fileUrl(track.video);
+  } catch (err) {
+    console.error('[video] could not read clip', err);
+    if (token !== state.playToken) return;
+    setLoading(false);
+    toast('Cannot read the clip file. Reconnect the disc folder from About → Change disc data source.', 4200);
+    if (state.store.mode === 'handle') openSetupFromApp();
+    return;
+  }
+  if (token !== state.playToken) return;
+  video.src = videoUrl;
+  video.load();
 
   try {
     await waitForEvent(video, 'loadedmetadata', 15000);
@@ -840,6 +1415,40 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
   if (token !== state.playToken) return;
   updateSeekDuration(dur);
 
+  let shouldAutoplay = autoplay;
+  if (flowScene != null) {
+    if (state.game.pendingRestoreSelect) {
+      const sel = state.game.pendingRestoreSelect;
+      state.game.pendingRestoreSelect = null;
+      showSelect(sel);
+      if (sel.special) {
+        state.game.markTriggered = true;
+      } else {
+        // End-of-clip branch: hold the last frame with the real overlay.
+        shouldAutoplay = false;
+        try { video.pause(); } catch (_) {}
+      }
+    }
+    startGameTicker();
+  }
+
+  setLoading(false);
+  updatePlayButton();
+  updateSeekUI();
+
+  // Start muted video immediately; it is always allowed to autoplay after a
+  // user gesture and avoids the gesture expiring behind audio/wasm work.
+  if (shouldAutoplay) {
+    video.play().then(() => {
+      updatePlayButton();
+      if (state.engine && !state.engine.playing) state.engine.start(video.currentTime);
+      saveProgress();
+    }).catch((err) => {
+      console.warn('[video] play blocked', err);
+      updatePlayButton();
+    });
+  }
+
   const audioResult = await audioPromise;
   if (token !== state.playToken) {
     if (audioResult?.engine) { try { audioResult.engine.dispose(); } catch (_) {} }
@@ -849,6 +1458,9 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
     state.engine = audioResult.engine;
     state.engine.setVolume(state.muted ? 0 : state.volume);
     setAudioBadge('ok', `ATRAC3+ wasm · ${state.engine.totalFrames} frames`);
+    if (!video.paused && !video.ended) {
+      state.engine.start(video.currentTime);
+    }
   } else {
     state.engine = null;
     state.audioError = audioResult?.error || new Error('no audio context');
@@ -856,22 +1468,18 @@ async function playTrack(number, { time = 0, autoplay = true } = {}) {
     toast('ATRAC3+ audio unavailable — playing video silently');
   }
 
-  setLoading(false);
   updatePlayButton();
   updateSeekUI();
-  if (autoplay) {
-    try {
-      await video.play();
-    } catch (err) {
-      console.warn('[video] play blocked', err);
-      updatePlayButton();
-    }
+  if (token === state.playToken) {
+    startProgressTimer();
+    saveProgress();
   }
-  if (token === state.playToken) startProgressTimer();
 }
 
 function cleanupPlayer() {
   saveProgress();
+  stopGameTicker();
+  hideSelect();
   if (state.engine) {
     try { state.engine.dispose(); } catch (_) {}
     state.engine = null;
@@ -887,7 +1495,7 @@ function cleanupPlayer() {
   state.playToken++;
   if (v) v.load();
   const screen = $('player');
-  screen.classList.remove('idle', 'panel-open', 'playing');
+  screen.classList.remove('idle', 'panel-open', 'playing', 'selecting');
   screen.classList.add('paused');
   $('end-overlay').classList.remove('show');
   setLoading(false);
@@ -911,21 +1519,38 @@ function hideEndOverlay() {
 function onVideoEnded() {
   if (!state.track) return;
   if (state.engine) state.engine.stop();
-  clearProgress();
   clearTimeout(state.idleTimer);
   const screen = $('player');
   screen.classList.remove('idle', 'playing');
   screen.classList.add('paused');
   updatePlayButton();
-  const next = nextAvailableTrack(state.track, +1);
-  $('end-title').textContent = `Scene ${state.track.number}`;
-  $('end-next').style.display = next ? '' : 'none';
-  $('end-next-label').textContent = next ? `· ${next.number}` : '';
-  $('end-overlay').classList.add('show');
+  if (state.game.active) {
+    if (state.game.select && state.game.select.special) {
+      // Special select pages loop their chapter-2 background if the end is
+      // reached while the choice window is still open.
+      const loop = specialLoopRegion();
+      const v = state.video;
+      if (loop && v) {
+        try { v.currentTime = loop.start; } catch (_) {}
+        v.play().catch(() => {});
+        return;
+      }
+    }
+    if (state.game.select && !state.game.select.special) {
+      // Normal end-of-clip selection is already showing over the final frame.
+      return;
+    }
+    resolveFlowEnd();
+    return;
+  }
+  clearProgress();
+  showFallbackEnd();
 }
 
 function togglePlay() {
   if (!state.track || !state.video) return;
+  if (state.game.select) return;
+  unlockAudio();
   if (state.video.paused || state.video.ended) {
     if (state.video.ended) return;
     state.video.play().catch(() => {});
@@ -1075,9 +1700,21 @@ function handlePlayerKey(e) {
   const tag = e.target?.tagName;
   if (tag === 'INPUT' && key !== 'Escape') return;
   let handled = true;
+  if (state.game.select) {
+    if (key === 'ArrowUp') moveSelectFocus('up');
+    else if (key === 'ArrowDown') moveSelectFocus('down');
+    else if (key === 'ArrowLeft') moveSelectFocus('left');
+    else if (key === 'ArrowRight') moveSelectFocus('right');
+    else if (key === 'Enter' || key === ' ' || key === 'z' || key === 'Z') confirmSelectChoice();
+    else if (key === 'Escape') leavePlayerToTitle();
+    else handled = false;
+    if (handled) e.preventDefault();
+    return;
+  }
   if (key === ' ' || key === 'k' || key === 'K') togglePlay();
   else if (key === 'ArrowLeft') seekBy(-5);
   else if (key === 'ArrowRight') seekBy(5);
+  else if (key === 'r' || key === 'R') rotateScreen();
   else if (key === 'f' || key === 'F') toggleFullscreen();
   else if (key === 'm' || key === 'M') toggleMute();
   else if (key === 'b' || key === 'B') toggleBookmark();
@@ -1144,20 +1781,27 @@ function setupPlayer() {
   $('pl-bigplay').addEventListener('click', togglePlay);
   $('pl-bookmark').addEventListener('click', toggleBookmark);
   $('pl-panel-toggle').addEventListener('click', () => togglePanel());
+  $('rotationBtn').addEventListener('click', rotateScreen);
   $('pl-fullscreen').addEventListener('click', toggleFullscreen);
   $('pl-mute').addEventListener('click', toggleMute);
   $('player-center').addEventListener('click', togglePlay);
+  $('select-choices').addEventListener('click', (e) => {
+    const btn = e.target.closest('.sel-choice');
+    if (!btn) return;
+    e.preventDefault();
+    confirmSelectChoice(Number(btn.dataset.index));
+  });
 
   $('pl-prev').addEventListener('click', () => {
     if (!state.track) return;
     const prev = nextAvailableTrack(state.track, -1);
-    if (prev) playTrack(prev.number, { time: 0 });
+    if (prev) startFromClip(prev.number, { time: 0 });
     else toast('No previous scene', 1200);
   });
   $('pl-next').addEventListener('click', () => {
     if (!state.track) return;
     const next = nextAvailableTrack(state.track, +1);
-    if (next) playTrack(next.number, { time: 0 });
+    if (next) startFromClip(next.number, { time: 0 });
     else toast('No next scene', 1200);
   });
 
@@ -1213,16 +1857,16 @@ function setupPlayer() {
       return;
     }
     const sc = e.target.closest('.scene-item[data-number]');
-    if (sc && !sc.disabled) playTrack(sc.dataset.number, { time: 0 });
+    if (sc && !sc.disabled) startFromClip(sc.dataset.number, { time: 0 });
   });
 
   $('end-next').addEventListener('click', () => {
     if (!state.track) return;
     const next = nextAvailableTrack(state.track, +1);
-    if (next) playTrack(next.number, { time: 0 });
+    if (next) startFromClip(next.number, { time: 0 });
   });
   $('end-replay').addEventListener('click', () => {
-    if (state.track) playTrack(state.track.number, { time: 0 });
+    if (state.track) startFromClip(state.track.number, { time: 0 });
   });
   $('end-scenes').addEventListener('click', leavePlayerToScenes);
   $('end-title-btn').addEventListener('click', leavePlayerToTitle);
@@ -1268,7 +1912,7 @@ function setupEvents() {
     const card = e.target.closest('.scene-card');
     if (!card || card.classList.contains('unavailable')) return;
     const t = card.dataset.time ? Number(card.dataset.time) : 0;
-    playTrack(card.dataset.number, { time: t });
+    startFromClip(card.dataset.number, { time: t });
   });
 
   // Load screen
@@ -1291,9 +1935,9 @@ function setupEvents() {
     if (!chip) return;
     if (chip.dataset.resume) {
       const p = loadProgress();
-      if (p && p.number) playTrack(p.number, { time: p.t });
+      if (p && p.number) resumeSavedGame(p);
     } else if (chip.dataset.number) {
-      playTrack(chip.dataset.number, { time: Number(chip.dataset.time) || 0 });
+      startFromClip(chip.dataset.number, { time: Number(chip.dataset.time) || 0 });
     }
   });
 
@@ -1301,13 +1945,13 @@ function setupEvents() {
   $('resume-yes').addEventListener('click', () => {
     const p = state.pendingResume;
     closeModal('resume-modal');
-    if (p) playTrack(p.number, { time: p.t });
+    if (p) resumeSavedGame(p);
   });
   $('resume-no').addEventListener('click', () => {
     closeModal('resume-modal');
     state.pendingResume = null;
     clearProgress();
-    playTrack(state.catalog.startClip || 3, { time: 0 });
+    startFreshGame();
   });
 
   // Disc / password modal
@@ -1392,6 +2036,12 @@ function setupEvents() {
     if (state.screen === 'title' && !anyModalOpen()) startTitleVideo();
   };
   window.addEventListener('pointerdown', retryTitleVideo, { passive: true });
+
+  // Unlock WebAudio on every user gesture as a fallback for resumed scenes.
+  const gestureUnlock = () => { unlockAudio(); };
+  document.addEventListener('pointerdown', gestureUnlock, { capture: true, passive: true });
+  document.addEventListener('touchstart', gestureUnlock, { capture: true, passive: true });
+  document.addEventListener('keydown', gestureUnlock, { capture: true });
 }
 
 // ── Boot / first-run disc loader ───────────────────────────────────────────
@@ -1618,6 +2268,7 @@ async function activateDisc(catalog) {
   $('volume').value = String(state.volume);
   setupPlayer();
   setupEvents();
+  applyRotation();
   updateVolumeUI();
   updateLoadMsg();
   showScreen('title');
